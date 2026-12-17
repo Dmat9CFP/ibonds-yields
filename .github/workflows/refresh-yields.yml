@@ -28,7 +28,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      # iBonds from BlackRock. PJTXX and VHPXX 7-day SEC yields from J.P. Morgan.
+      # iBonds from BlackRock. PJTXX and VHPXX from J.P. Morgan. CAIXX from Federated Hermes.
       # A money-market fetch failure keeps the last value and does not fail this step.
       - name: Download and validate yields
         run: python3 refresh.py

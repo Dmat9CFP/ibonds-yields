@@ -6,13 +6,15 @@
   python3 refresh.py --no-fetch --xls ena-tips.xlsx
   python3 refresh.py --pjtxx 3.55 --pjtxx-asof 2026-10-21
 
-One GET for the iBonds feed, no login, no cookies, no client data. PJTXX and
-VHPXX are not in that feed. A run with no flags also reads their 7-day SEC
-yields from J.P. Morgan's public product data. A failed money-market fetch
-keeps the last good value and its original asOf; it does not fail the iBonds
-update. --json and --no-fetch skip that download. --pjtxx / --vhpxx override
-the fetched value. VHPXX is the Premier class of JPMorgan 100% U.S. Treasury
-Securities Money Market Fund, not a Vanguard fund.
+One GET for the iBonds feed, no login, no cookies, no client data. PJTXX,
+VHPXX, and CAIXX are not in that feed. A run with no flags also reads their
+7-day SEC yields: PJTXX and VHPXX from J.P. Morgan, CAIXX from Federated
+Hermes. A failed money-market fetch keeps the last good value and its
+original asOf; it does not fail the iBonds update. --json and --no-fetch
+skip that download. --pjtxx / --vhpxx / --caixx override the fetched value.
+VHPXX is the Premier class of JPMorgan 100% U.S. Treasury Securities Money
+Market Fund. CAIXX is the Wealth share class of Federated Hermes California
+Municipal Cash Trust.
 
 ENAY matches the BlackRock iBonds tool (previous close, net expense ratio):
     ENAY = (NAV - Price) / (EffDuration * NAV) * 100 + Yield - NetExpenseRatio
@@ -69,7 +71,8 @@ TICKER_RE = {
     "muni": re.compile(r"IBM[A-Z]\Z"),
 }
 REQUIRED_TOP = {"asOf", "notes", "pjtxx", "corporate", "tips", "treasury", "muni"}
-OPTIONAL_TOP = {"vhpxx"}
+OPTIONAL_MMF = (("vhpxx", "VHPXX"), ("caixx", "CAIXX"))
+OPTIONAL_TOP = {key for key, _ticker in OPTIONAL_MMF}
 PJ_KEYS = {"ticker", "name", "yield", "asOf", "yieldBasis"}
 MMF_BASIS = "7-day SEC yield"
 # Public product-data JSON the fund page uses, then the plain-text snapshot of that page.
@@ -79,12 +82,27 @@ JPM_PRODUCT_URL = (
 )
 JPM_SNAPSHOT_URL = "https://am.jpmorgan.com/us/en/asset-management/adv/products/{slug}.md"
 JPM_HOST = "am.jpmorgan.com"
+FED_HOST = "www.federatedhermes.com"
+FED_PRODUCT_URL = (
+    "https://www.federatedhermes.com/external/open/corpwebsite/v1/api/"
+    "ProductDetailMain?productId={product_id}"
+)
+FED_DAILY_URL = (
+    "https://www.federatedhermes.com/external/open/corpwebsite/v1/api/"
+    "DailyPerformance?productId={product_id}"
+)
+FED_YIELDS_URL = (
+    "https://www.federatedhermes.com/external/open/corpwebsite/v1/api/"
+    "PerformanceReturnsYieldsForLiquidityFunds?productId={product_id}&startDate={start}&endDate={end}"
+)
 MMF_MAX_BYTES = 2 * 1024 * 1024
-# sevenDaySecYield is a fraction (0.0381 = 3.81%). Published figures are two decimals.
+# J.P. Morgan sevenDaySecYield is a fraction (0.0381 = 3.81%). Federated quotes percent points.
+# Published figures are two decimals.
 MMFS = (
     {
         "key": "pjtxx",
         "ticker": "PJTXX",
+        "provider": "jpm",
         "cusip": "4812C2718",
         "slug": "jpmorgan-u-s-treasury-plus-money-market-fund-premier-4812c2718",
         "name": "JPMorgan U.S. Treasury Plus MMF (PJTXX)",
@@ -93,10 +111,20 @@ MMFS = (
     {
         "key": "vhpxx",
         "ticker": "VHPXX",
+        "provider": "jpm",
         "cusip": "4812A2819",
         "slug": "jpmorgan-100-u-s-treasury-securities-money-market-fund-premier-4812a2819",
         "name": "JPMorgan 100% U.S. Treasury Securities Money Market Fund (VHPXX)",
         "match": "100% U.S. Treasury Securities",
+    },
+    {
+        "key": "caixx",
+        "ticker": "CAIXX",
+        "provider": "federated",
+        "cusip": "60934N369",
+        "product_id": "1740",
+        "name": "Federated Hermes California Municipal Cash Trust (CAIXX)",
+        "match": "California Municipal Cash Trust",
     },
 )
 SERIES_KEYS = {"enayAsOf", "funds"}
@@ -226,8 +254,9 @@ def validate_doc(y, now=None):
     if not _text_ok(y.get("notes"), 0, 4000):
         fail("notes must be plain text")
     _check_mmf(y.get("pjtxx"), "PJTXX", "pjtxx", now)
-    if "vhpxx" in y:
-        _check_mmf(y.get("vhpxx"), "VHPXX", "vhpxx", now)
+    for key, ticker in OPTIONAL_MMF:
+        if key in y:
+            _check_mmf(y.get(key), ticker, key, now)
     for series in SERIES:
         block = y.get(series)
         expect = TIPS_KEYS if series == "tips" else SERIES_KEYS
@@ -313,8 +342,9 @@ def canonicalize(y):
         "notes": y.get("notes") or NOTES,
         "pjtxx": _pack_mmf(y["pjtxx"], "PJTXX"),
     }
-    if isinstance(y.get("vhpxx"), dict):
-        out["vhpxx"] = _pack_mmf(y["vhpxx"], "VHPXX")
+    for key, ticker in OPTIONAL_MMF:
+        if isinstance(y.get(key), dict):
+            out[key] = _pack_mmf(y[key], ticker)
     for series in SERIES:
         block = y[series]
         packed = {
@@ -564,8 +594,8 @@ def _mmf_entry(spec, yld, asof):
 
 
 def _name_matches(spec, *names):
-    blob = " ".join(str(name or "") for name in names)
-    if spec["match"] not in blob:
+    blob = " ".join(str(name or "") for name in names).casefold()
+    if spec["match"].casefold() not in blob:
         raise ValueError(f"fund name {blob!r} is not {spec['ticker']}")
 
 
@@ -624,13 +654,79 @@ def mmf_from_snapshot(text, spec):
     return _mmf_entry(spec, _percent_from_display(raw), asof.isoformat())
 
 
-def _read_jpm(url):
+def _compact_date(value):
+    if isinstance(value, bool):
+        raise ValueError(f"as-of {value!r} is not a date")
+    text = f"{value:08d}" if isinstance(value, int) else str(value or "").strip()
+    if re.fullmatch(r"\d{8}", text):
+        text = f"{text[0:4]}-{text[4:6]}-{text[6:8]}"
+    day = parse_date(text)
+    if day is None:
+        raise ValueError(f"as-of {value!r} is not a date")
+    return day
+
+
+def _fed_data(payload, source):
+    if not isinstance(payload, dict):
+        raise ValueError(f"{source} was not an object")
+    status = payload.get("status") if isinstance(payload.get("status"), dict) else {}
+    if status.get("state") != "SUCCEEDED":
+        raise ValueError(f"{source} status {status.get('state')!r}")
+    return payload.get("data")
+
+
+def fed_from_product(payload, spec):
+    data = _fed_data(payload, "product detail")
+    if not isinstance(data, dict):
+        raise ValueError("product detail has no data")
+    symbol = str(data.get("symbol") or "").strip().upper()
+    if symbol != spec["ticker"]:
+        raise ValueError(f"ticker {symbol!r} is not {spec['ticker']}")
+    cusip = str(data.get("CUSIP") or data.get("cusip") or "").strip().upper()
+    if cusip and cusip != spec["cusip"].upper():
+        raise ValueError(f"cusip {cusip!r} is not {spec['cusip']}")
+    if str(data.get("productId") or "") != str(spec["product_id"]):
+        raise ValueError(f"product id {data.get('productId')!r} is not {spec['product_id']}")
+    _name_matches(spec, data.get("productName"), data.get("productDisplayName"))
+    return data
+
+
+def fed_from_daily(payload, spec):
+    data = _fed_data(payload, "daily performance")
+    perf = data.get("dailyPerformance") if isinstance(data, dict) else None
+    if not isinstance(perf, dict) or perf.get("sevenDayNetYield") is None:
+        raise ValueError("daily performance has no 7-day net yield")
+    if str(perf.get("productId") or "") != str(spec["product_id"]):
+        raise ValueError(f"daily performance product id {perf.get('productId')!r} is not {spec['product_id']}")
+    return _mmf_entry(spec, _percent_from_display(perf["sevenDayNetYield"]), _compact_date(perf.get("asOfDate")).isoformat())
+
+
+def fed_from_yield_history(payload, spec):
+    data = _fed_data(payload, "yield history")
+    rows = data if isinstance(data, list) else []
+    best = None
+    best_day = None
+    for row in rows:
+        if not isinstance(row, dict) or row.get("yieldsNAV7DayNet") is None:
+            continue
+        symbol = str(row.get("yieldsFundSymbol") or "").strip().upper()
+        if symbol != spec["ticker"] or str(row.get("productId") or "") != str(spec["product_id"]):
+            continue
+        day = _compact_date(row.get("yieldsAsOfDate"))
+        if best_day is None or day > best_day:
+            best, best_day = row, day
+    if best is None:
+        raise ValueError("yield history has no 7-day net yield for " + spec["ticker"])
+    return _mmf_entry(spec, _percent_from_display(best["yieldsNAV7DayNet"]), best_day.isoformat())
+
+
+def _read_https(url, host):
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json, text/plain;q=0.9, */*;q=0.1"})
     try:
         with urllib.request.urlopen(req, timeout=30) as resp:
             final = urllib.parse.urlparse(resp.geturl())
             status = getattr(resp, "status", 200)
-            if final.hostname != JPM_HOST or final.scheme != "https":
+            if final.hostname != host or final.scheme != "https":
                 raise ValueError(f"unexpected response URL host {final.hostname!r}")
             if status != 200:
                 raise ValueError(f"HTTP {status}")
@@ -644,7 +740,15 @@ def _read_jpm(url):
     return raw
 
 
-def fetch_mmf(spec):
+def _read_jpm(url):
+    return _read_https(url, JPM_HOST)
+
+
+def _read_fed(url):
+    return _read_https(url, FED_HOST)
+
+
+def _fetch_jpm(spec):
     """Latest published 7-day SEC yield for one J.P. Morgan money market share class."""
     errors = []
     product_url = JPM_PRODUCT_URL.format(cusip=urllib.parse.quote(spec["cusip"]))
@@ -664,6 +768,44 @@ def fetch_mmf(spec):
     except Exception as exc:
         errors.append(f"snapshot ({_short_err(exc)})")
     raise ValueError("; ".join(errors))
+
+
+def _fetch_federated(spec):
+    """7-day net yield for one Federated Hermes liquidity fund. That figure is the SEC 7-day yield."""
+    errors = []
+    product_url = FED_PRODUCT_URL.format(product_id=urllib.parse.quote(str(spec["product_id"])))
+    daily_url = FED_DAILY_URL.format(product_id=urllib.parse.quote(str(spec["product_id"])))
+    try:
+        fed_from_product(json.loads(_read_fed(product_url).decode("utf-8")), spec)
+        entry = fed_from_daily(json.loads(_read_fed(daily_url).decode("utf-8")), spec)
+        entry["source"] = "Federated Hermes daily performance"
+        return entry
+    except Exception as exc:
+        errors.append(f"daily performance ({_short_err(exc)})")
+    end = datetime.date.today() + datetime.timedelta(days=1)
+    start = end - datetime.timedelta(days=14)
+    history_url = FED_YIELDS_URL.format(
+        product_id=urllib.parse.quote(str(spec["product_id"])),
+        start=start.strftime("%Y%m%d"),
+        end=end.strftime("%Y%m%d"),
+    )
+    try:
+        entry = fed_from_yield_history(json.loads(_read_fed(history_url).decode("utf-8")), spec)
+        entry["source"] = "Federated Hermes yield history"
+        return entry
+    except Exception as exc:
+        errors.append(f"yield history ({_short_err(exc)})")
+    raise ValueError("; ".join(errors))
+
+
+def fetch_mmf(spec):
+    """Latest published 7-day SEC yield for one money market share class."""
+    provider = spec.get("provider") or "jpm"
+    if provider == "jpm":
+        return _fetch_jpm(spec)
+    if provider == "federated":
+        return _fetch_federated(spec)
+    raise ValueError(f"unknown money-market source {provider}")
 
 
 def apply_mmf_quote(y, spec, quote, today):
@@ -695,7 +837,7 @@ def apply_mmf_quote(y, spec, quote, today):
 
 
 def refresh_mmfs(y, today, fetch=None):
-    """Update PJTXX and VHPXX. A failure keeps the previous entry and does not raise."""
+    """Update each money market fund. A failure keeps the previous entry and does not raise."""
     fetch = fetch or fetch_mmf
     for spec in MMFS:
         try:
@@ -734,6 +876,8 @@ def build(argv=None, now=None, mmf_fetch=None):
     ap.add_argument("--pjtxx-asof", help="YYYY-MM-DD for --pjtxx")
     ap.add_argument("--vhpxx", type=float, help="VHPXX 7-day SEC yield percent (overrides the J.P. Morgan fetch)")
     ap.add_argument("--vhpxx-asof", help="YYYY-MM-DD for --vhpxx")
+    ap.add_argument("--caixx", type=float, help="CAIXX 7-day SEC yield percent (overrides the Federated Hermes fetch)")
+    ap.add_argument("--caixx-asof", help="YYYY-MM-DD for --caixx")
     ap.add_argument("--in", dest="src", help="existing yields.json to keep money-market yields from (default: data/yields.json)")
     ap.add_argument("--out", dest="dest", help="where to write (default: data/yields.json)")
     args = ap.parse_args(argv)
@@ -753,13 +897,18 @@ def build(argv=None, now=None, mmf_fetch=None):
     elif not args.no_fetch:
         print("Downloading BlackRock iBonds ladder data…")
         apply_feed(download_feed(), y)
-        print("Downloading J.P. Morgan money market 7-day SEC yields…")
+        print("Downloading money market 7-day SEC yields…")
         refresh_mmfs(y, today, fetch=mmf_fetch)
     for path in args.xls:
         load_xls(path, y)
-    by_key = {spec["key"]: spec for spec in MMFS}
-    _apply_manual_mmf(y, by_key["pjtxx"], args.pjtxx, args.pjtxx_asof, today)
-    _apply_manual_mmf(y, by_key["vhpxx"], args.vhpxx, args.vhpxx_asof, today)
+    manual = {
+        "pjtxx": (args.pjtxx, args.pjtxx_asof),
+        "vhpxx": (args.vhpxx, args.vhpxx_asof),
+        "caixx": (args.caixx, args.caixx_asof),
+    }
+    for spec in MMFS:
+        yld, asof = manual[spec["key"]]
+        _apply_manual_mmf(y, spec, yld, asof, today)
     dates = [y[s].get("enayAsOf") for s in SERIES if isinstance(y.get(s), dict)]
     dates.append(y.get("tips", {}).get("realYieldAsOf") if isinstance(y.get("tips"), dict) else None)
     dates = [d for d in dates if d]
@@ -771,7 +920,7 @@ def build(argv=None, now=None, mmf_fetch=None):
     age = business_days_old(doc["asOf"], today=now)
     print(f"OK: yields as of {doc['asOf']} (previous {prev}); {age} business day(s) old"
           + ("  ! older than 2 business days" if age > 2 else ""))
-    for key in ("pjtxx", "vhpxx"):
+    for key, _ticker in (("pjtxx", "PJTXX"),) + OPTIONAL_MMF:
         block = doc.get(key)
         if not isinstance(block, dict):
             continue

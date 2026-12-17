@@ -78,7 +78,7 @@ def stamp(rows, day):
 def pin_mmf_dates(doc, now):
     """Keep a live money-market as-of from failing a test whose clock is earlier."""
     limit = now + datetime.timedelta(days=2)
-    for key in ("pjtxx", "vhpxx"):
+    for key in ("pjtxx", "vhpxx", "caixx"):
         block = doc.get(key)
         if not isinstance(block, dict):
             continue
@@ -250,6 +250,10 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(doc["vhpxx"]["ticker"], "VHPXX")
         self.assertEqual(doc["vhpxx"]["yieldBasis"], "7-day SEC yield")
         self.assertEqual(set(doc["vhpxx"]), refresh.PJ_KEYS)
+        self.assertEqual(doc["caixx"]["ticker"], "CAIXX")
+        self.assertEqual(doc["caixx"]["yieldBasis"], "7-day SEC yield")
+        self.assertEqual(set(doc["caixx"]), refresh.PJ_KEYS)
+        self.assertIn("California Municipal Cash Trust", doc["caixx"]["name"])
         self.assertNotEqual(doc["pjtxx"]["asOf"], "2026-09-30")
         self.assertGreater(doc["pjtxx"]["asOf"], "2026-09-30")
         self.assertRegex(doc["asOf"], r"^\d{4}-\d{2}-\d{2}$")
@@ -329,7 +333,7 @@ class RefreshTests(unittest.TestCase):
         for series in refresh.SERIES:
             doc[series]["enayAsOf"] = ASOF
         doc["tips"]["realYieldAsOf"] = ASOF
-        for key in ("pjtxx", "vhpxx"):
+        for key in ("pjtxx", "vhpxx", "caixx"):
             if isinstance(doc.get(key), dict) and doc[key].get("asOf", "") > ASOF:
                 doc[key]["asOf"] = ASOF
         refresh.validate_doc(doc, now=NOW)
@@ -471,6 +475,7 @@ class RefreshTests(unittest.TestCase):
         fresh = {
             "pjtxx": {"ticker": "PJTXX", "yield": 3.81, "asOf": "2026-12-15", "source": "J.P. Morgan product data"},
             "vhpxx": {"ticker": "VHPXX", "yield": 3.83, "asOf": "2026-12-15", "source": "J.P. Morgan product data"},
+            "caixx": {"ticker": "CAIXX", "yield": 2.91, "asOf": "2026-12-16", "source": "Federated Hermes daily performance"},
         }
 
         def live_quote(spec):
@@ -511,6 +516,11 @@ class RefreshTests(unittest.TestCase):
                 self.assertEqual(updated["vhpxx"]["yieldBasis"], "7-day SEC yield")
                 self.assertNotIn("source", updated["vhpxx"])
                 self.assertIn("100% U.S. Treasury Securities", updated["vhpxx"]["name"])
+                self.assertEqual(updated["caixx"]["ticker"], "CAIXX")
+                self.assertEqual(updated["caixx"]["yield"], 2.91)
+                self.assertEqual(updated["caixx"]["asOf"], "2026-12-16")
+                self.assertNotIn("source", updated["caixx"])
+                self.assertIn("California Municipal Cash Trust", updated["caixx"]["name"])
                 self.assertEqual(
                     [f["ticker"] for f in updated["corporate"]["funds"]],
                     [f["ticker"] for f in failed["corporate"]["funds"]],
@@ -528,6 +538,66 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(offline["vhpxx"]["yield"], 3.5)
         self.assertEqual(offline["vhpxx"]["asOf"], "2026-12-01")
         self.assertEqual(offline["pjtxx"]["yield"], 3.81)
+
+    def test_federated_caixx_parser_and_fallback(self):
+        spec = next(item for item in refresh.MMFS if item["ticker"] == "CAIXX")
+        product = {
+            "status": {"state": "SUCCEEDED"},
+            "data": {
+                "productId": "1740",
+                "productName": "FEDERATED HERMES CALIFORNIA MUNICIPAL CASH TRUST",
+                "CUSIP": "60934N369",
+                "symbol": "CAIXX",
+            },
+        }
+        refresh.fed_from_product(product, spec)
+        daily = {
+            "status": {"state": "SUCCEEDED"},
+            "data": {"dailyPerformance": {
+                "asOfDate": 20261216, "productId": "1740", "sevenDayNetYield": 2.91, "dailyNetYield": 2.84,
+            }},
+        }
+        got = refresh.fed_from_daily(daily, spec)
+        self.assertEqual(got["yield"], 2.91)
+        self.assertEqual(got["asOf"], "2026-12-16")
+        self.assertEqual(got["ticker"], "CAIXX")
+        self.assertEqual(got["yieldBasis"], "7-day SEC yield")
+        self.assertNotIn("source", got)
+        history = {
+            "status": {"state": "SUCCEEDED"},
+            "data": [
+                {"productId": "1740", "yieldsAsOfDate": 20261215, "yieldsFundSymbol": "CAIXX", "yieldsNAV7DayNet": 2.83, "yieldsNAV7DayUnsubNet": 2.75},
+                {"productId": "1740", "yieldsAsOfDate": 20261216, "yieldsFundSymbol": "CAIXX", "yieldsNAV7DayNet": 2.91, "yieldsNAV7DayUnsubNet": 2.83},
+                {"productId": "1740", "yieldsAsOfDate": 20261216, "yieldsFundSymbol": "CCCXX", "yieldsNAV7DayNet": 9.99},
+            ],
+        }
+        hist = refresh.fed_from_yield_history(history, spec)
+        self.assertEqual((hist["yield"], hist["asOf"]), (2.91, "2026-12-16"))
+        wrong = json.loads(json.dumps(product))
+        wrong["data"]["symbol"] = "VCTXX"
+        with self.assertRaises(ValueError):
+            refresh.fed_from_product(wrong, spec)
+
+        calls = []
+
+        def fake_read(url):
+            calls.append(url)
+            if "DailyPerformance" in url:
+                raise ValueError("blocked")
+            if "ProductDetailMain" in url:
+                return json.dumps(product).encode()
+            return json.dumps(history).encode()
+
+        orig = refresh._read_fed
+        refresh._read_fed = fake_read
+        try:
+            fetched = refresh.fetch_mmf(spec)
+        finally:
+            refresh._read_fed = orig
+        self.assertEqual(fetched["yield"], 2.91)
+        self.assertEqual(fetched["asOf"], "2026-12-16")
+        self.assertEqual(fetched["source"], "Federated Hermes yield history")
+        self.assertTrue(any("PerformanceReturnsYieldsForLiquidityFunds" in url for url in calls))
 
     def test_workflow_permissions_and_pins(self):
         text = (ROOT / ".github" / "workflows" / "refresh-yields.yml").read_text(encoding="utf-8")
