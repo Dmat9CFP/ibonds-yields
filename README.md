@@ -4,7 +4,9 @@ Public BlackRock iShares iBonds yield data for the Retirement Income Ladder Buil
 
 ## How yield refresh works
 
-`refresh.py` downloads the public BlackRock iBonds ladder feed (one GET, no login) and writes `data/yields.json`. It replaces that file only when the result has fund lists, known tickers, yields in a sane range, and an `asOf` date that parses. A bad fetch leaves the last good file in place.
+`refresh.py` downloads the public BlackRock iBonds ladder feed (one GET, no login) and writes `data/yields.json`. It replaces that file only when the result has fund lists, known tickers, yields in a sane range, and an `asOf` date that parses. A bad iBonds fetch leaves the last good file in place.
+
+The same run reads 7-day SEC yields for two J.P. Morgan money market funds from J.P. Morgan's public product data: PJTXX (JPMorgan U.S. Treasury Plus Money Market Fund, Premier) and VHPXX (JPMorgan 100% U.S. Treasury Securities Money Market Fund, Premier). VHPXX is a J.P. Morgan ticker, not a Vanguard fund. If one of those fetches fails, that fund keeps its last yield and as-of date; the iBonds data still updates. `vhpxx` is omitted only when there has never been a good value. Existing `tips`, `corporate`, `treasury`, `muni`, and `pjtxx` keys are unchanged.
 
 A GitHub Actions workflow runs the script on weekdays after the US market close, and commits `data/yields.json` only when it changed.
 

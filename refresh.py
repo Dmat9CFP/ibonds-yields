@@ -6,8 +6,13 @@
   python3 refresh.py --no-fetch --xls ena-tips.xlsx
   python3 refresh.py --pjtxx 3.55 --pjtxx-asof 2026-10-21
 
-One GET, no login, no cookies, no client data. PJTXX is not in the feed; the
-value already in data/yields.json is kept unless --pjtxx is passed.
+One GET for the iBonds feed, no login, no cookies, no client data. PJTXX and
+VHPXX are not in that feed. A run with no flags also reads their 7-day SEC
+yields from J.P. Morgan's public product data. A failed money-market fetch
+keeps the last good value and its original asOf; it does not fail the iBonds
+update. --json and --no-fetch skip that download. --pjtxx / --vhpxx override
+the fetched value. VHPXX is the Premier class of JPMorgan 100% U.S. Treasury
+Securities Money Market Fund, not a Vanguard fund.
 
 ENAY matches the BlackRock iBonds tool (previous close, net expense ratio):
     ENAY = (NAV - Price) / (EffDuration * NAV) * 100 + Yield - NetExpenseRatio
@@ -34,6 +39,7 @@ import math
 import os
 import re
 import sys
+import urllib.parse
 import urllib.request
 
 def cents(v):
@@ -62,8 +68,37 @@ TICKER_RE = {
     "treasury": re.compile(r"IBT[A-Z]\Z"),
     "muni": re.compile(r"IBM[A-Z]\Z"),
 }
-TOP_KEYS = {"asOf", "notes", "pjtxx", "corporate", "tips", "treasury", "muni"}
+REQUIRED_TOP = {"asOf", "notes", "pjtxx", "corporate", "tips", "treasury", "muni"}
+OPTIONAL_TOP = {"vhpxx"}
 PJ_KEYS = {"ticker", "name", "yield", "asOf", "yieldBasis"}
+MMF_BASIS = "7-day SEC yield"
+# Public product-data JSON the fund page uses, then the plain-text snapshot of that page.
+JPM_PRODUCT_URL = (
+    "https://am.jpmorgan.com/FundsMarketingHandler/product-data"
+    "?country=us&cusip={cusip}&language=en&role=adv&userLoggedIn=false"
+)
+JPM_SNAPSHOT_URL = "https://am.jpmorgan.com/us/en/asset-management/adv/products/{slug}.md"
+JPM_HOST = "am.jpmorgan.com"
+MMF_MAX_BYTES = 2 * 1024 * 1024
+# sevenDaySecYield is a fraction (0.0381 = 3.81%). Published figures are two decimals.
+MMFS = (
+    {
+        "key": "pjtxx",
+        "ticker": "PJTXX",
+        "cusip": "4812C2718",
+        "slug": "jpmorgan-u-s-treasury-plus-money-market-fund-premier-4812c2718",
+        "name": "JPMorgan U.S. Treasury Plus MMF (PJTXX)",
+        "match": "U.S. Treasury Plus",
+    },
+    {
+        "key": "vhpxx",
+        "ticker": "VHPXX",
+        "cusip": "4812A2819",
+        "slug": "jpmorgan-100-u-s-treasury-securities-money-market-fund-premier-4812a2819",
+        "name": "JPMorgan 100% U.S. Treasury Securities Money Market Fund (VHPXX)",
+        "match": "100% U.S. Treasury Securities",
+    },
+)
 SERIES_KEYS = {"enayAsOf", "funds"}
 TIPS_KEYS = {"enayAsOf", "realYieldAsOf", "funds"}
 FUND_KEYS = {"ticker", "maturity", "name", "prevClose", "ytm", "enay"}
@@ -164,10 +199,24 @@ def parse_date(value):
     return day
 
 
+def _check_mmf(block, ticker, label, now):
+    if not isinstance(block, dict) or set(block) != PJ_KEYS or block.get("ticker") != ticker:
+        fail(f"{label} is missing or has unexpected fields")
+    if not _text_ok(block.get("name"), 1, 160) or not _text_ok(block.get("yieldBasis"), 1, 120):
+        fail(f"{label} name or yield basis is not plain text")
+    if not _yield_ok(block.get("yield")):
+        fail(f"{label} yield {block.get('yield')!r} is implausible")
+    asof = parse_date(block.get("asOf"))
+    if asof is None:
+        fail(f"{label} asOf is not a real YYYY-MM-DD date")
+    if asof > now + datetime.timedelta(days=2):
+        fail(f"{label} asOf {block['asOf']} is in the future")
+
+
 def validate_doc(y, now=None):
     """Reject a document that must not replace a known-good yields file."""
     now = now or datetime.date.today()
-    if not isinstance(y, dict) or set(y) != TOP_KEYS:
+    if not isinstance(y, dict) or not REQUIRED_TOP <= set(y) <= REQUIRED_TOP | OPTIONAL_TOP:
         fail("yield document has missing or unexpected fields")
     as_of = parse_date(y.get("asOf"))
     if as_of is None:
@@ -176,18 +225,9 @@ def validate_doc(y, now=None):
         fail(f"asOf {y['asOf']} is in the future")
     if not _text_ok(y.get("notes"), 0, 4000):
         fail("notes must be plain text")
-    pj = y.get("pjtxx")
-    if not isinstance(pj, dict) or set(pj) != PJ_KEYS or pj.get("ticker") != "PJTXX":
-        fail("pjtxx is missing or has unexpected fields")
-    if not _text_ok(pj.get("name"), 1, 160) or not _text_ok(pj.get("yieldBasis"), 1, 120):
-        fail("pjtxx name or yield basis is not plain text")
-    if not _yield_ok(pj.get("yield")):
-        fail(f"pjtxx yield {pj.get('yield')!r} is implausible")
-    pj_asof = parse_date(pj.get("asOf"))
-    if pj_asof is None:
-        fail("pjtxx asOf is not a real YYYY-MM-DD date")
-    if pj_asof > now + datetime.timedelta(days=2):
-        fail(f"pjtxx asOf {pj['asOf']} is in the future")
+    _check_mmf(y.get("pjtxx"), "PJTXX", "pjtxx", now)
+    if "vhpxx" in y:
+        _check_mmf(y.get("vhpxx"), "VHPXX", "vhpxx", now)
     for series in SERIES:
         block = y.get(series)
         expect = TIPS_KEYS if series == "tips" else SERIES_KEYS
@@ -256,19 +296,25 @@ def _pack_fund(fund, series):
     return packed
 
 
+def _pack_mmf(block, ticker):
+    return {
+        "ticker": ticker,
+        "name": block["name"],
+        "yield": block["yield"],
+        "asOf": block["asOf"],
+        "yieldBasis": block["yieldBasis"],
+    }
+
+
 def canonicalize(y):
     """Copy only the published fields, in a stable order."""
     out = {
         "asOf": y["asOf"],
         "notes": y.get("notes") or NOTES,
-        "pjtxx": {
-            "ticker": "PJTXX",
-            "name": y["pjtxx"]["name"],
-            "yield": y["pjtxx"]["yield"],
-            "asOf": y["pjtxx"]["asOf"],
-            "yieldBasis": y["pjtxx"]["yieldBasis"],
-        },
+        "pjtxx": _pack_mmf(y["pjtxx"], "PJTXX"),
     }
+    if isinstance(y.get("vhpxx"), dict):
+        out["vhpxx"] = _pack_mmf(y["vhpxx"], "VHPXX")
     for series in SERIES:
         block = y[series]
         packed = {
@@ -475,24 +521,225 @@ def write_doc(path, y, now=None):
     return doc
 
 
+def _short_err(err):
+    text = f"{err.__class__.__name__}: {err}"
+    return text if len(text) <= 240 else text[:240]
+
+
+def _percent_from_fraction(raw):
+    """J.P. Morgan product-data stores sevenDaySecYield as a fraction (0.0381 = 3.81%)."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        raise ValueError(f"sevenDaySecYield {raw!r} is not a number")
+    try:
+        fraction = float(str(raw).strip())
+    except ValueError as exc:
+        raise ValueError(f"sevenDaySecYield {raw!r} is not a number") from exc
+    if not math.isfinite(fraction):
+        raise ValueError(f"sevenDaySecYield {raw!r} is not a number")
+    pct = math.floor(fraction * 10000 + 0.5) / 100
+    if not _yield_ok(pct):
+        raise ValueError(f"implausible 7-day SEC yield {pct}")
+    return pct
+
+
+def _percent_from_display(raw):
+    try:
+        pct = float(str(raw).strip().rstrip("%"))
+    except ValueError as exc:
+        raise ValueError(f"yield {raw!r} is not a number") from exc
+    pct = math.floor(pct * 100 + 0.5) / 100
+    if not _yield_ok(pct):
+        raise ValueError(f"implausible 7-day SEC yield {pct}")
+    return pct
+
+
+def _mmf_entry(spec, yld, asof):
+    return {
+        "ticker": spec["ticker"],
+        "name": spec["name"],
+        "yield": yld,
+        "asOf": asof,
+        "yieldBasis": MMF_BASIS,
+    }
+
+
+def _name_matches(spec, *names):
+    blob = " ".join(str(name or "") for name in names)
+    if spec["match"] not in blob:
+        raise ValueError(f"fund name {blob!r} is not {spec['ticker']}")
+
+
+def mmf_from_product_json(payload, spec):
+    if not isinstance(payload, dict):
+        raise ValueError("product data was not an object")
+    fund = payload.get("fundData")
+    if not isinstance(fund, dict):
+        raise ValueError("product data has no fundData")
+    share = fund.get("shareClass")
+    if not isinstance(share, dict):
+        raise ValueError("product data has no shareClass")
+    ticker = str(share.get("ticker") or share.get("headerTicker") or "").strip().upper()
+    if ticker != spec["ticker"]:
+        raise ValueError(f"ticker {ticker!r} is not {spec['ticker']}")
+    cusip = str(share.get("cusip") or "").strip().upper()
+    if cusip and cusip != spec["cusip"].upper():
+        raise ValueError(f"cusip {cusip!r} is not {spec['cusip']}")
+    _name_matches(spec, fund.get("name"), share.get("name"))
+    block = None
+    for key in ("secYield", "dailyYield"):
+        candidate = share.get(key)
+        if isinstance(candidate, dict) and candidate.get("sevenDaySecYield") is not None and candidate.get("effectiveDate"):
+            block = candidate
+            break
+    if block is None:
+        raise ValueError("product data has no sevenDaySecYield")
+    day = parse_date(block.get("effectiveDate"))
+    if day is None:
+        raise ValueError(f"effectiveDate {block.get('effectiveDate')!r} is not a date")
+    return _mmf_entry(spec, _percent_from_fraction(block.get("sevenDaySecYield")), day.isoformat())
+
+
+_MD_TICKER = re.compile(r"(?m)^\s*-\s+\*\*Ticker Symbol\*\*:\s*([A-Za-z0-9]+)\s*$")
+_MD_NAME = re.compile(r"(?m)^\s*-\s+\*\*Product name\*\*:\s*(.+?)\s*$")
+_MD_YIELD = re.compile(
+    r"(?m)^\s*-\s+\*\*7 Day SEC Yield As of (\d{1,2})/(\d{1,2})/(\d{4})\*\*:\s*([0-9]+(?:\.[0-9]+)?)%\s*$"
+)
+
+
+def mmf_from_snapshot(text, spec):
+    if not isinstance(text, str) or "7 Day SEC Yield As of" not in text:
+        raise ValueError("snapshot has no 7-day SEC yield")
+    ticker = _MD_TICKER.search(text)
+    if ticker is None or ticker.group(1).upper() != spec["ticker"]:
+        raise ValueError(f"snapshot ticker is not {spec['ticker']}")
+    name = _MD_NAME.search(text)
+    _name_matches(spec, name.group(1) if name else "")
+    found = _MD_YIELD.search(text)
+    if found is None:
+        raise ValueError("snapshot 7-day SEC yield line did not parse")
+    month, day, year, raw = found.groups()
+    asof = parse_date(f"{int(year):04d}-{int(month):02d}-{int(day):02d}")
+    if asof is None:
+        raise ValueError(f"snapshot as-of {month}/{day}/{year} is not a date")
+    return _mmf_entry(spec, _percent_from_display(raw), asof.isoformat())
+
+
+def _read_jpm(url):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json, text/plain;q=0.9, */*;q=0.1"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            final = urllib.parse.urlparse(resp.geturl())
+            status = getattr(resp, "status", 200)
+            if final.hostname != JPM_HOST or final.scheme != "https":
+                raise ValueError(f"unexpected response URL host {final.hostname!r}")
+            if status != 200:
+                raise ValueError(f"HTTP {status}")
+            raw = resp.read(MMF_MAX_BYTES + 1)
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError(f"download failed ({_short_err(exc)})") from exc
+    if len(raw) > MMF_MAX_BYTES:
+        raise ValueError("response too large")
+    return raw
+
+
+def fetch_mmf(spec):
+    """Latest published 7-day SEC yield for one J.P. Morgan money market share class."""
+    errors = []
+    product_url = JPM_PRODUCT_URL.format(cusip=urllib.parse.quote(spec["cusip"]))
+    try:
+        payload = json.loads(_read_jpm(product_url).decode("utf-8"))
+        entry = mmf_from_product_json(payload, spec)
+        entry["source"] = "J.P. Morgan product data"
+        return entry
+    except Exception as exc:
+        errors.append(f"product data ({_short_err(exc)})")
+    snapshot_url = JPM_SNAPSHOT_URL.format(slug=urllib.parse.quote(spec["slug"]))
+    try:
+        text = _read_jpm(snapshot_url).decode("utf-8", "replace")
+        entry = mmf_from_snapshot(text, spec)
+        entry["source"] = "J.P. Morgan product snapshot"
+        return entry
+    except Exception as exc:
+        errors.append(f"snapshot ({_short_err(exc)})")
+    raise ValueError("; ".join(errors))
+
+
+def apply_mmf_quote(y, spec, quote, today):
+    """Replace one money-market entry. Rejects a quote that must not overwrite a good value."""
+    if not isinstance(quote, dict):
+        raise ValueError("quote is not an object")
+    yld = quote.get("yield")
+    asof = quote.get("asOf")
+    day = parse_date(asof)
+    if not _yield_ok(yld) or day is None:
+        raise ValueError(f"quote yield {yld!r} as of {asof!r} is unusable")
+    if day > today + datetime.timedelta(days=2):
+        raise ValueError(f"asOf {asof} is in the future")
+    if quote.get("ticker") not in (None, spec["ticker"]):
+        raise ValueError(f"quote ticker {quote.get('ticker')!r} is not {spec['ticker']}")
+    prev = y.get(spec["key"]) if isinstance(y.get(spec["key"]), dict) else None
+    prev_day = parse_date(prev.get("asOf")) if prev else None
+    if prev_day and day < prev_day:
+        print(
+            f"  {spec['ticker']}: fetched {yld}% as of {asof} is older than stored "
+            f"{prev.get('yield')}% as of {prev.get('asOf')}; keeping stored"
+        )
+        return False
+    y[spec["key"]] = _mmf_entry(spec, yld, day.isoformat())
+    old = "none" if not prev else f"{prev.get('yield')}% as of {prev.get('asOf')}"
+    source = f" ({quote['source']})" if quote.get("source") else ""
+    print(f"  {spec['ticker']}: {old} -> {yld}% as of {day.isoformat()}{source}")
+    return True
+
+
+def refresh_mmfs(y, today, fetch=None):
+    """Update PJTXX and VHPXX. A failure keeps the previous entry and does not raise."""
+    fetch = fetch or fetch_mmf
+    for spec in MMFS:
+        try:
+            apply_mmf_quote(y, spec, fetch(spec), today)
+        except Exception as exc:
+            prev = y.get(spec["key"]) if isinstance(y.get(spec["key"]), dict) else None
+            if prev and prev.get("yield") is not None and prev.get("asOf"):
+                print(f"  ! {spec['ticker']}: kept {prev.get('yield')}% as of {prev.get('asOf')} ({_short_err(exc)})")
+            else:
+                y.pop(spec["key"], None)
+                print(f"  ! {spec['ticker']}: no yield fetched and no previous value ({_short_err(exc)})")
+
+
+def _apply_manual_mmf(y, spec, yld, asof, today):
+    if yld is None:
+        return
+    entry = _mmf_entry(spec, yld, asof or today.isoformat())
+    prev = y.get(spec["key"]) if isinstance(y.get(spec["key"]), dict) else None
+    if prev and _text_ok(prev.get("name"), 1, 160):
+        entry["name"] = prev["name"]
+    y[spec["key"]] = entry
+
+
 def business_days_old(as_of, today=None):
     today = today or datetime.date.today()
     start = datetime.date.fromisoformat(as_of)
     return sum(1 for i in range(1, (today - start).days + 1) if (start + datetime.timedelta(i)).weekday() < 5)
 
 
-def build(argv=None, now=None):
+def build(argv=None, now=None, mmf_fetch=None):
     ap = argparse.ArgumentParser(description="Update data/yields.json from the public BlackRock iBonds feed.")
     ap.add_argument("--json", help="saved copy of the BlackRock table.jsn feed instead of downloading")
     ap.add_argument("--xls", action="append", default=[], help="BlackRock ENAY .xlsx (repeatable)")
     ap.add_argument("--no-fetch", action="store_true", help="do not download (use with --xls / --pjtxx)")
-    ap.add_argument("--pjtxx", type=float, help="PJTXX 7-day yield percent (manual; not on the BlackRock feed)")
-    ap.add_argument("--pjtxx-asof", help="YYYY-MM-DD")
-    ap.add_argument("--in", dest="src", help="existing yields.json to keep PJTXX from (default: data/yields.json)")
+    ap.add_argument("--pjtxx", type=float, help="PJTXX 7-day SEC yield percent (overrides the J.P. Morgan fetch)")
+    ap.add_argument("--pjtxx-asof", help="YYYY-MM-DD for --pjtxx")
+    ap.add_argument("--vhpxx", type=float, help="VHPXX 7-day SEC yield percent (overrides the J.P. Morgan fetch)")
+    ap.add_argument("--vhpxx-asof", help="YYYY-MM-DD for --vhpxx")
+    ap.add_argument("--in", dest="src", help="existing yields.json to keep money-market yields from (default: data/yields.json)")
     ap.add_argument("--out", dest="dest", help="where to write (default: data/yields.json)")
     args = ap.parse_args(argv)
     src = args.src or args.dest or YJ
     dest = args.dest or YJ
+    today = now or datetime.date.today()
     y = load_doc(src)
     prev = y.get("asOf")
     if args.json:
@@ -506,15 +753,13 @@ def build(argv=None, now=None):
     elif not args.no_fetch:
         print("Downloading BlackRock iBonds ladder data…")
         apply_feed(download_feed(), y)
+        print("Downloading J.P. Morgan money market 7-day SEC yields…")
+        refresh_mmfs(y, today, fetch=mmf_fetch)
     for path in args.xls:
         load_xls(path, y)
-    if args.pjtxx is not None:
-        y.setdefault("pjtxx", {})
-        y["pjtxx"]["ticker"] = "PJTXX"
-        y["pjtxx"]["yield"] = args.pjtxx
-        y["pjtxx"]["asOf"] = args.pjtxx_asof or (now or datetime.date.today()).isoformat()
-        y["pjtxx"].setdefault("name", "JPMorgan U.S. Treasury Plus MMF (PJTXX)")
-        y["pjtxx"].setdefault("yieldBasis", "7-day SEC yield (fact sheet)")
+    by_key = {spec["key"]: spec for spec in MMFS}
+    _apply_manual_mmf(y, by_key["pjtxx"], args.pjtxx, args.pjtxx_asof, today)
+    _apply_manual_mmf(y, by_key["vhpxx"], args.vhpxx, args.vhpxx_asof, today)
     dates = [y[s].get("enayAsOf") for s in SERIES if isinstance(y.get(s), dict)]
     dates.append(y.get("tips", {}).get("realYieldAsOf") if isinstance(y.get("tips"), dict) else None)
     dates = [d for d in dates if d]
@@ -526,10 +771,13 @@ def build(argv=None, now=None):
     age = business_days_old(doc["asOf"], today=now)
     print(f"OK: yields as of {doc['asOf']} (previous {prev}); {age} business day(s) old"
           + ("  ! older than 2 business days" if age > 2 else ""))
-    pj_day = parse_date(doc["pjtxx"]["asOf"])
-    today = now or datetime.date.today()
-    if pj_day and pj_day < today - datetime.timedelta(days=45):
-        print(f"  note: PJTXX yield {doc['pjtxx']['yield']}% is as of {doc['pjtxx']['asOf']} (manual: --pjtxx)")
+    for key in ("pjtxx", "vhpxx"):
+        block = doc.get(key)
+        if not isinstance(block, dict):
+            continue
+        day = parse_date(block.get("asOf"))
+        if day and day < today - datetime.timedelta(days=45):
+            print(f"  note: {block['ticker']} yield {block['yield']}% is as of {block['asOf']}")
     return doc
 
 
