@@ -149,6 +149,33 @@ try {
     const pj = structuredClone(base);
     pj.pjtxx.ticker = "SPY";
     bad("pjtxx ticker", pj);
+    const vh = structuredClone(base);
+    vh.vhpxx = {
+      ticker: "VHPXX",
+      name: "JPMorgan 100% U.S. Treasury Securities Money Market Fund (VHPXX)",
+      yield: 3.83,
+      asOf: "2026-12-15",
+      yieldBasis: "7-day SEC yield",
+    };
+    ok("vhpxx", vh);
+    const vhBad = structuredClone(vh);
+    vhBad.vhpxx.ticker = "VUSXX";
+    bad("vhpxx ticker", vhBad);
+    const vhNull = structuredClone(base);
+    vhNull.vhpxx = null;
+    bad("null vhpxx", vhNull);
+    const cai = structuredClone(vh);
+    cai.caixx = {
+      ticker: "CAIXX",
+      name: "Federated Hermes California Municipal Cash Trust (CAIXX)",
+      yield: 2.91,
+      asOf: "2026-12-16",
+      yieldBasis: "7-day SEC yield",
+    };
+    ok("caixx", cai);
+    const caiBad = structuredClone(cai);
+    caiBad.caixx.ticker = "VCTXX";
+    bad("caixx ticker", caiBad);
     const dup = structuredClone(base);
     dup.tips.funds.push(structuredClone(dup.tips.funds[0]));
     bad("duplicate ticker", dup);

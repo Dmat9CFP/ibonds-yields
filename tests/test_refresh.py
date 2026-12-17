@@ -75,13 +75,27 @@ def stamp(rows, day):
     return out
 
 
+def pin_mmf_dates(doc, now):
+    """Keep a live money-market as-of from failing a test whose clock is earlier."""
+    limit = now + datetime.timedelta(days=2)
+    for key in ("pjtxx", "vhpxx", "caixx"):
+        block = doc.get(key)
+        if not isinstance(block, dict):
+            continue
+        day = refresh.parse_date(block.get("asOf"))
+        if day and day > limit:
+            block["asOf"] = now.isoformat()
+    return doc
+
+
 def build_feed(rows, doc=None, now=NOW):
     """Refresh against an in-memory feed.
 
     Returns (doc or None, error or None, dest bytes, dest bytes before, stdout, stderr).
     """
     import tempfile
-    base = doc if doc is not None else json.loads((ROOT / "data" / "yields.json").read_text(encoding="utf-8"))
+    raw = doc if doc is not None else json.loads((ROOT / "data" / "yields.json").read_text(encoding="utf-8"))
+    base = pin_mmf_dates(json.loads(json.dumps(raw)), now)
     with tempfile.TemporaryDirectory() as td:
         td = pathlib.Path(td)
         src = td / "in.json"
@@ -224,13 +238,24 @@ class RefreshTests(unittest.TestCase):
 
     def test_published_file_validates_and_matches_embedded(self):
         doc = json.loads((ROOT / "data" / "yields.json").read_text(encoding="utf-8"))
-        refresh.validate_doc(doc, now=NOW)
+        # The published as-of moves with the market; the frozen NOW is for synthetic feeds.
+        refresh.validate_doc(doc, now=datetime.date.today())
         html = (ROOT / "ladder.html").read_text(encoding="utf-8")
         blob = re.search(
             r'<script id="embedded-yields" type="application/json">(.*?)</script>', html, re.S
         ).group(1)
         embedded = json.loads(blob)
-        refresh.validate_doc(embedded, now=NOW)
+        refresh.validate_doc(embedded, now=datetime.date.today())
+        self.assertNotIn("vhpxx", embedded)
+        self.assertEqual(doc["vhpxx"]["ticker"], "VHPXX")
+        self.assertEqual(doc["vhpxx"]["yieldBasis"], "7-day SEC yield")
+        self.assertEqual(set(doc["vhpxx"]), refresh.PJ_KEYS)
+        self.assertEqual(doc["caixx"]["ticker"], "CAIXX")
+        self.assertEqual(doc["caixx"]["yieldBasis"], "7-day SEC yield")
+        self.assertEqual(set(doc["caixx"]), refresh.PJ_KEYS)
+        self.assertIn("California Municipal Cash Trust", doc["caixx"]["name"])
+        self.assertNotEqual(doc["pjtxx"]["asOf"], "2026-09-30")
+        self.assertGreater(doc["pjtxx"]["asOf"], "2026-09-30")
         self.assertRegex(doc["asOf"], r"^\d{4}-\d{2}-\d{2}$")
         self.assertRegex(embedded["asOf"], r"^\d{4}-\d{2}-\d{2}$")
 
@@ -238,7 +263,7 @@ class RefreshTests(unittest.TestCase):
         import tempfile
         with tempfile.TemporaryDirectory() as td:
             td = pathlib.Path(td)
-            base = json.loads((ROOT / "data" / "yields.json").read_text(encoding="utf-8"))
+            base = pin_mmf_dates(json.loads((ROOT / "data" / "yields.json").read_text(encoding="utf-8")), NOW)
             base["corporate"]["funds"].append({
                 "ticker": "IBDZ", "maturity": 2099, "name": "stale", "prevClose": 20, "ytm": 4, "enay": 4,
             })
@@ -302,6 +327,16 @@ class RefreshTests(unittest.TestCase):
 
     def test_validator_rejects_bad_shapes(self):
         doc = json.loads((ROOT / "data" / "yields.json").read_text(encoding="utf-8"))
+        # The published file's as-of moves past the frozen clock. Pin dates so each
+        # case fails on the defect below, not on a future as-of.
+        doc["asOf"] = ASOF
+        for series in refresh.SERIES:
+            doc[series]["enayAsOf"] = ASOF
+        doc["tips"]["realYieldAsOf"] = ASOF
+        for key in ("pjtxx", "vhpxx", "caixx"):
+            if isinstance(doc.get(key), dict) and doc[key].get("asOf", "") > ASOF:
+                doc[key]["asOf"] = ASOF
+        refresh.validate_doc(doc, now=NOW)
         cases = []
         broken = json.loads(json.dumps(doc))
         broken["asOf"] = "2026-02-31"
@@ -336,6 +371,233 @@ class RefreshTests(unittest.TestCase):
         for bad in cases:
             with self.assertRaises(refresh.RefreshError):
                 refresh.validate_doc(bad, now=NOW)
+
+    def test_money_market_parsers_and_fallback(self):
+        pjt = next(spec for spec in refresh.MMFS if spec["ticker"] == "PJTXX")
+        vhp = next(spec for spec in refresh.MMFS if spec["ticker"] == "VHPXX")
+        payload = {
+            "fundData": {
+                "name": "JPMorgan U.S. Treasury Plus Money Market Fund",
+                "shareClass": {
+                    "ticker": "PJTXX",
+                    "cusip": "4812C2718",
+                    "name": "JPMorgan U.S. Treasury Plus Money Market Fund-Premier",
+                    "secYield": {"effectiveDate": "2026-12-15", "sevenDaySecYield": 0.0381},
+                    "dailyYield": {"effectiveDate": "2026-12-15", "sevenDaySecYield": 0.0379},
+                },
+            }
+        }
+        got = refresh.mmf_from_product_json(payload, pjt)
+        self.assertEqual(got["yield"], 3.81)
+        self.assertEqual(got["asOf"], "2026-12-15")
+        self.assertEqual(got["ticker"], "PJTXX")
+        self.assertEqual(got["name"], pjt["name"])
+        self.assertEqual(got["yieldBasis"], "7-day SEC yield")
+        self.assertNotIn("source", got)
+        payload["fundData"]["shareClass"]["ticker"] = "VUSXX"
+        with self.assertRaises(ValueError):
+            refresh.mmf_from_product_json(payload, pjt)
+        payload["fundData"]["shareClass"]["ticker"] = "PJTXX"
+        payload["fundData"]["name"] = "Some Other Fund"
+        payload["fundData"]["shareClass"]["name"] = "Some Other Fund"
+        with self.assertRaises(ValueError):
+            refresh.mmf_from_product_json(payload, pjt)
+
+        snapshot = """
+# Product Snapshot - JPMorgan 100% U.S. Treasury Securities Money Market Fund
+
+- **Product name**: JPMorgan 100% U.S. Treasury Securities Money Market Fund
+- **Ticker Symbol**: VHPXX
+- **7 Day SEC Yield As of 12/15/2026**: 3.83%
+- **7 Day SEC Yield Unsubsidized As of 12/15/2026**: 3.82%
+"""
+        snap = refresh.mmf_from_snapshot(snapshot, vhp)
+        self.assertEqual(snap["yield"], 3.83)
+        self.assertEqual(snap["asOf"], "2026-12-15")
+        self.assertEqual(snap["name"], vhp["name"])
+        with self.assertRaises(ValueError):
+            refresh.mmf_from_snapshot(snapshot.replace("VHPXX", "VUSXX"), vhp)
+
+        calls = []
+
+        def fake_read(url):
+            calls.append(url)
+            if "product-data" in url:
+                raise ValueError("blocked")
+            return snapshot.encode()
+
+        orig = refresh._read_jpm
+        refresh._read_jpm = fake_read
+        try:
+            fetched = refresh.fetch_mmf(vhp)
+        finally:
+            refresh._read_jpm = orig
+        self.assertEqual(fetched["yield"], 3.83)
+        self.assertEqual(fetched["source"], "J.P. Morgan product snapshot")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("cusip=4812A2819", calls[0])
+
+    def test_money_market_failure_keeps_last_value_and_ibonds(self):
+        import tempfile
+        base = json.loads((ROOT / "data" / "yields.json").read_text(encoding="utf-8"))
+        base.pop("vhpxx", None)
+        base["pjtxx"] = {
+            "ticker": "PJTXX",
+            "name": "JPMorgan U.S. Treasury Plus MMF (PJTXX)",
+            "yield": 3.59,
+            "asOf": "2026-09-30",
+            "yieldBasis": "7-day SEC yield (fact sheet)",
+        }
+        today = datetime.date(2026, 12, 17)
+        kept = json.loads(json.dumps(base))
+        refresh.refresh_mmfs(kept, today, fetch=lambda spec: (_ for _ in ()).throw(ValueError("blocked")))
+        self.assertEqual(kept["pjtxx"], base["pjtxx"])
+        self.assertNotIn("vhpxx", kept)
+        self.assertIsNotNone(kept["pjtxx"]["yield"])
+
+        older = {
+            "ticker": "PJTXX",
+            "name": base["pjtxx"]["name"],
+            "yield": 3.40,
+            "asOf": "2026-08-01",
+            "yieldBasis": "7-day SEC yield",
+        }
+        stale = json.loads(json.dumps(base))
+        def old_quote(spec):
+            if spec["ticker"] != "PJTXX":
+                raise ValueError("no vhpxx")
+            return older
+        refresh.refresh_mmfs(stale, today, fetch=old_quote)
+        self.assertEqual(stale["pjtxx"]["yield"], 3.59)
+        self.assertEqual(stale["pjtxx"]["asOf"], "2026-09-30")
+        self.assertNotIn("vhpxx", stale)
+
+        fresh = {
+            "pjtxx": {"ticker": "PJTXX", "yield": 3.81, "asOf": "2026-12-15", "source": "J.P. Morgan product data"},
+            "vhpxx": {"ticker": "VHPXX", "yield": 3.83, "asOf": "2026-12-15", "source": "J.P. Morgan product data"},
+            "caixx": {"ticker": "CAIXX", "yield": 2.91, "asOf": "2026-12-16", "source": "Federated Hermes daily performance"},
+        }
+
+        def live_quote(spec):
+            return fresh[spec["key"]]
+
+        orig_feed = refresh.download_feed
+        refresh.download_feed = lambda: sample_feed()
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                td = pathlib.Path(td)
+                src = td / "in.json"
+                dest = td / "out.json"
+                src.write_text(json.dumps(base), encoding="utf-8")
+                failed = refresh.build(
+                    ["--in", str(src), "--out", str(dest)],
+                    now=today,
+                    mmf_fetch=lambda spec: (_ for _ in ()).throw(ValueError("blocked")),
+                )
+                self.assertEqual(failed["pjtxx"], base["pjtxx"])
+                self.assertNotIn("vhpxx", failed)
+                self.assertNotIn("null", dest.read_text(encoding="utf-8"))
+                ibds = next(f for f in failed["corporate"]["funds"] if f["ticker"] == "IBDS")
+                self.assertEqual(ibds["enay"], 4.54)
+                refresh.validate_doc(failed, now=today)
+
+                updated = refresh.build(
+                    ["--in", str(src), "--out", str(dest)],
+                    now=today,
+                    mmf_fetch=live_quote,
+                )
+                self.assertEqual(updated["pjtxx"]["yield"], 3.81)
+                self.assertEqual(updated["pjtxx"]["asOf"], "2026-12-15")
+                self.assertEqual(updated["pjtxx"]["yieldBasis"], "7-day SEC yield")
+                self.assertEqual(updated["pjtxx"]["name"], base["pjtxx"]["name"])
+                self.assertEqual(updated["vhpxx"]["ticker"], "VHPXX")
+                self.assertEqual(updated["vhpxx"]["yield"], 3.83)
+                self.assertEqual(updated["vhpxx"]["asOf"], "2026-12-15")
+                self.assertEqual(updated["vhpxx"]["yieldBasis"], "7-day SEC yield")
+                self.assertNotIn("source", updated["vhpxx"])
+                self.assertIn("100% U.S. Treasury Securities", updated["vhpxx"]["name"])
+                self.assertEqual(updated["caixx"]["ticker"], "CAIXX")
+                self.assertEqual(updated["caixx"]["yield"], 2.91)
+                self.assertEqual(updated["caixx"]["asOf"], "2026-12-16")
+                self.assertNotIn("source", updated["caixx"])
+                self.assertIn("California Municipal Cash Trust", updated["caixx"]["name"])
+                self.assertEqual(
+                    [f["ticker"] for f in updated["corporate"]["funds"]],
+                    [f["ticker"] for f in failed["corporate"]["funds"]],
+                )
+                refresh.validate_doc(updated, now=today)
+
+                offline = refresh.build(
+                    ["--no-fetch", "--vhpxx", "3.5", "--vhpxx-asof", "2026-12-01",
+                     "--in", str(dest), "--out", str(dest)],
+                    now=today,
+                    mmf_fetch=lambda spec: (_ for _ in ()).throw(AssertionError("offline path fetched")),
+                )
+        finally:
+            refresh.download_feed = orig_feed
+        self.assertEqual(offline["vhpxx"]["yield"], 3.5)
+        self.assertEqual(offline["vhpxx"]["asOf"], "2026-12-01")
+        self.assertEqual(offline["pjtxx"]["yield"], 3.81)
+
+    def test_federated_caixx_parser_and_fallback(self):
+        spec = next(item for item in refresh.MMFS if item["ticker"] == "CAIXX")
+        product = {
+            "status": {"state": "SUCCEEDED"},
+            "data": {
+                "productId": "1740",
+                "productName": "FEDERATED HERMES CALIFORNIA MUNICIPAL CASH TRUST",
+                "CUSIP": "60934N369",
+                "symbol": "CAIXX",
+            },
+        }
+        refresh.fed_from_product(product, spec)
+        daily = {
+            "status": {"state": "SUCCEEDED"},
+            "data": {"dailyPerformance": {
+                "asOfDate": 20261216, "productId": "1740", "sevenDayNetYield": 2.91, "dailyNetYield": 2.84,
+            }},
+        }
+        got = refresh.fed_from_daily(daily, spec)
+        self.assertEqual(got["yield"], 2.91)
+        self.assertEqual(got["asOf"], "2026-12-16")
+        self.assertEqual(got["ticker"], "CAIXX")
+        self.assertEqual(got["yieldBasis"], "7-day SEC yield")
+        self.assertNotIn("source", got)
+        history = {
+            "status": {"state": "SUCCEEDED"},
+            "data": [
+                {"productId": "1740", "yieldsAsOfDate": 20261215, "yieldsFundSymbol": "CAIXX", "yieldsNAV7DayNet": 2.83, "yieldsNAV7DayUnsubNet": 2.75},
+                {"productId": "1740", "yieldsAsOfDate": 20261216, "yieldsFundSymbol": "CAIXX", "yieldsNAV7DayNet": 2.91, "yieldsNAV7DayUnsubNet": 2.83},
+                {"productId": "1740", "yieldsAsOfDate": 20261216, "yieldsFundSymbol": "CCCXX", "yieldsNAV7DayNet": 9.99},
+            ],
+        }
+        hist = refresh.fed_from_yield_history(history, spec)
+        self.assertEqual((hist["yield"], hist["asOf"]), (2.91, "2026-12-16"))
+        wrong = json.loads(json.dumps(product))
+        wrong["data"]["symbol"] = "VCTXX"
+        with self.assertRaises(ValueError):
+            refresh.fed_from_product(wrong, spec)
+
+        calls = []
+
+        def fake_read(url):
+            calls.append(url)
+            if "DailyPerformance" in url:
+                raise ValueError("blocked")
+            if "ProductDetailMain" in url:
+                return json.dumps(product).encode()
+            return json.dumps(history).encode()
+
+        orig = refresh._read_fed
+        refresh._read_fed = fake_read
+        try:
+            fetched = refresh.fetch_mmf(spec)
+        finally:
+            refresh._read_fed = orig
+        self.assertEqual(fetched["yield"], 2.91)
+        self.assertEqual(fetched["asOf"], "2026-12-16")
+        self.assertEqual(fetched["source"], "Federated Hermes yield history")
+        self.assertTrue(any("PerformanceReturnsYieldsForLiquidityFunds" in url for url in calls))
 
     def test_workflow_permissions_and_pins(self):
         text = (ROOT / ".github" / "workflows" / "refresh-yields.yml").read_text(encoding="utf-8")

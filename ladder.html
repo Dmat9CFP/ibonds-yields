@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="version" content="2.5.3">
-<!-- v2.5.3: the only network request is a manual Refresh yields GET of public data from https://raw.githubusercontent.com (no credentials, no query string, no user data). Forms, image beacons, and every other host stay blocked. -->
+<meta name="version" content="2.5.5">
+<!-- v2.5.5: yields.json may include vhpxx and caixx. The only network request is still a manual Refresh yields GET of public data from https://raw.githubusercontent.com (no credentials, no query string, no user data). Forms, image beacons, and every other host stay blocked. -->
 <meta http-equiv="Content-Security-Policy" content="connect-src https://raw.githubusercontent.com; form-action 'none'; img-src 'self' data: blob:; base-uri 'none'">
 <title>Retirement Income Ladder Builder</title>
 <style>
@@ -291,7 +291,7 @@ tr.sub td{font-weight:650;border-top:1px solid #b9c4d0}
 <header class="top">
   <div>
     <h1>Retirement Income Ladder Builder</h1>
-    <div class="sub">Protected income ladder · iShares iBonds + PJTXX · internal planning tool · v2.5.3</div>
+    <div class="sub">Protected income ladder · iShares iBonds + PJTXX · internal planning tool · v2.5.5</div>
   </div>
   <button type="button" class="badge asofbtn" id="asOfBadge" title="Yield data date and age — click to refresh yields">Yields as of —</button>
   <button type="button" class="btn ghost no-print" id="btnRefreshYieldsTop">Refresh yields</button>
@@ -1329,7 +1329,7 @@ function render(){
 
   // print summary + footnote
   $('printSummary').innerHTML=`<b>Inputs:</b> Account ${money(S.acct)}${rmd?' (prior 12/31 balance)':''} · Distribution ${rmd?'RMD method (owner born '+(S.ownerBirth??'—')+(S.spouseSole&&S.spouseBirth?', spouse born '+S.spouseBirth+' sole beneficiary':'')+'; '+(R.info.missing?'':(R.info.joint?'Table II':'Table III')+', start '+R.info.startYear+'; year-1 RMD '+money(R.D)+'; projection return '+pct(R.rUsed))+')':usd?money(R.D)+'/yr entered in $ ('+pct(distRate(S),2)+' of account)':pct(S.rate,1)+' entered as % ('+money(R.D)+'/yr)'} · Income start ${W.incS}${deferred?' (deferred)':''} · ${W.N} yrs protected${W.N?' ('+cy(W.s)+'–'+cy(W.e)+')':''} (${isT?'TIPS, '+(S.tipsMode==='flat'?'flat sizing':'discounted at real yield'):BTN[S.bondType]+', '+pct(S.cola,1)+' COLA'}) · Remaining assets ${pct(R.eqPct,1)} equities / ${pct(R.altsPct,1)} liquid alts (alts cover ${alY(R)} yrs) · Expected returns: equities ${pct(S.rEq,1)}, alts ${pct(S.rAlt,1)}, PJTXX ${pct(S.pjYield)} · Inflation assumption ${pct(S.infl,1)} · Horizon ${R.H} yrs · Advisory fee ${feeLbl} · Expected return gross ${pct(R.overallRet)} / net of fee ${pct(R.overallNet)}`;
-  $('footnote').innerHTML=`<p><b>Hypothetical, for internal planning only; not a recommendation or offer.</b> Yields as of ${fmtDate(Y.asOf)}: iBonds Estimated Net Acquisition Yields (ENAY) from the BlackRock iShares iBonds ladder tool (previous-close basis; TIPS ${fmtDate(Y.tips.enayAsOf)}, corporate ${fmtDate(Y.corporate.enayAsOf)}, Treasury ${fmtDate(Y.treasury.enayAsOf)}, muni ${fmtDate(Y.muni.enayAsOf)}; muni ENAY is tax-exempt, shown as-is); TIPS real yields from iShares fund data (${fmtDate(Y.tips.realYieldAsOf)}); PJTXX ${Y.pjtxx.yieldBasis||'yield'} as of ${fmtDate(Y.pjtxx.asOf)}${S.pjYield!==Y.pjtxx.yield?' (overridden)':''}.</p>
+  $('footnote').innerHTML=`<p><b>Hypothetical, for internal planning only; not a recommendation or offer.</b> Yields as of ${fmtDate(Y.asOf)}: iBonds Estimated Net Acquisition Yields (ENAY) from the BlackRock iShares iBonds ladder tool (previous-close basis; TIPS ${fmtDate(Y.tips.enayAsOf)}, corporate ${fmtDate(Y.corporate.enayAsOf)}, Treasury ${fmtDate(Y.treasury.enayAsOf)}, muni ${fmtDate(Y.muni.enayAsOf)}; muni ENAY is tax-exempt, shown as-is); TIPS real yields from iShares fund data (${fmtDate(Y.tips.realYieldAsOf)}); PJTXX ${Y.pjtxx.yieldBasis||'yield'} as of ${fmtDate(Y.pjtxx.asOf)}${S.pjYield!==Y.pjtxx.yield?' (overridden)':''}${Y.vhpxx?`; VHPXX ${Y.vhpxx.yield}% ${Y.vhpxx.yieldBasis||'yield'} as of ${fmtDate(Y.vhpxx.asOf)}`:''}${Y.caixx?`; CAIXX ${Y.caixx.yield}% ${Y.caixx.yieldBasis||'yield'} as of ${fmtDate(Y.caixx.asOf)}`:''}.</p>
    <p>Mapping: plan year k is distribution year ${R.base}+k−1. Year 1 (${R.base}) = PJTXX cash held today; year k (k ≥ 2) = the iBonds fund maturing in ${R.base-1}+k−1. Each fund matures late in the prior year (TIPS in October, corporate and Treasury on Dec 15, muni on Dec 1), rolls into PJTXX and pays that distribution year (e.g., the ${R.base} fund funds ${R.base+1}; the last fund, maturing ${R.base+9}, funds ${R.base+10}). Discount period = distribution year − ${R.base} (= k−1 years); the income start year S sets the first funded year (years before S get $0 and no rung) and the ladder covers years S…S+N−1, capped at the last available fund. Remaining assets after cash + ladder are split between equities and liquid alts by the entered percentages; intra-year timing is not modeled. ENAY assumes distributions are reinvested at that yield and is an estimate; actual results will differ (final-year cash reinvestment, credit events, price changes). TIPS Real NAY = ENAY − (YTM − real yield); TIPS principal and income adjust with CPI, so target payouts are in today’s dollars. Expected returns for equities and liquid alternatives are user assumptions, not forecasts. <b>Advisory fee:</b> ${feeLbl} of total assets per year, paid from the account. Rungs are always sized at their normal discount rates, so the fee does not change the ladder; it reduces the account’s overall expected return once, at the total-account level (net ${pct(R.overallNet)} = gross ${pct(R.overallRet)} − ${feePct(R.fee)}). The RMD projection, growth and funded-ratio discount rates use the net figures. LFA tiered is a marginal (breakpoint) schedule; the blended rate = total fee ÷ AUM on today’s balance and is not re-tiered as balances change. iBonds terminate in Oct (TIPS) / Dec 15 (corporate, Treasury) / Dec 1 (muni) of the year in the fund name, one year before the distribution year they fund.</p>`+(rmd?`<p><b>RMD mode.</b> Traditional IRA/401(k) owner RMDs only (no Roth, no inherited IRAs). Factors from IRS Pub 590-B Appendix B (2022+ tables): Table III Uniform Lifetime, or Table II Joint and Last Survivor when the spouse is the sole beneficiary and more than 10 years younger. Start age per SECURE 2.0: born 1951–1959 → 73, 1960+ → 75, 1950 or earlier → already taking. Ages are attained by 12/31 of each year. RMD<sub>Y</sub> = prior 12/31 balance ÷ factor; the first RMD is taken in its own year (the April 1 deferral is ignored). Withdrawals are modeled at the start of each year and the remainder grows at the account’s blended expected return (${pct(R.rUsed)}), solved iteratively because the allocation depends on the RMDs. RMDs are forced from the RMD start year regardless of the income start year; the ladder covers N years from the later of the two, and any RMD before the income start year is paid from the portfolio. Projection runs to owner age 100 (max 40 yrs), extended if needed to cover the plan horizon. Assumes no other withdrawals, contributions, QCDs, or table changes; the balance input is treated as the 12/31/${R.base-1} value (year 1 = ${R.base}).</p>`:'');
 }
 
@@ -1420,18 +1420,32 @@ function isPriceNum(n){return typeof n==='number'&&Number.isFinite(n)&&n>0&&n<10
 function isMatYear(n){return typeof n==='number'&&Number.isInteger(n)&&n>=2020&&n<=2100}
 function isSafeText(s,lo,hi){return typeof s==='string'&&s.length>=lo&&s.length<=hi&&!/[\u0000-\u001F\u007F<>]/.test(s)}
 function sameKeys(o,keys){const got=Object.keys(o);return got.length===keys.length&&keys.every(k=>Object.prototype.hasOwnProperty.call(o,k))}
+function mmfError(block,ticker,label){
+  if(!isPlain(block)||!sameKeys(block,['ticker','name','yield','asOf','yieldBasis']))return 'unexpected '+label+' fields';
+  if(block.ticker!==ticker)return label+' ticker';
+  if(!isSafeText(block.name,1,160)||!isSafeText(block.yieldBasis,1,120))return label+' text';
+  if(!isYieldNum(block.yield))return label+' yield out of range';
+  if(!isISODate(block.asOf))return label+' asOf is not a valid date';
+  return '';
+}
+function packMmf(block,ticker){return {ticker:ticker,name:block.name,yield:block.yield,asOf:block.asOf,yieldBasis:block.yieldBasis}}
 function validateYields(data){
   const err=m=>({ok:false,error:m});
-  if(!isPlain(data)||!sameKeys(data,['asOf','notes','pjtxx','corporate','tips','treasury','muni']))return err('unexpected yield fields');
+  const optional=[['vhpxx','VHPXX'],['caixx','CAIXX']];
+  const top=['asOf','notes','pjtxx','corporate','tips','treasury','muni'];
+  if(isPlain(data)){for(const pair of optional){if(Object.prototype.hasOwnProperty.call(data,pair[0]))top.push(pair[0])}}
+  if(!isPlain(data)||!sameKeys(data,top))return err('unexpected yield fields');
   if(!isISODate(data.asOf))return err('asOf is not a valid date');
   if(!isSafeText(data.notes,0,4000))return err('notes must be plain text');
-  const pj=data.pjtxx;
-  if(!isPlain(pj)||!sameKeys(pj,['ticker','name','yield','asOf','yieldBasis']))return err('unexpected pjtxx fields');
-  if(pj.ticker!=='PJTXX')return err('pjtxx ticker');
-  if(!isSafeText(pj.name,1,160)||!isSafeText(pj.yieldBasis,1,120))return err('pjtxx text');
-  if(!isYieldNum(pj.yield))return err('pjtxx yield out of range');
-  if(!isISODate(pj.asOf))return err('pjtxx asOf is not a valid date');
-  const out={asOf:data.asOf,notes:data.notes,pjtxx:{ticker:'PJTXX',name:pj.name,yield:pj.yield,asOf:pj.asOf,yieldBasis:pj.yieldBasis}};
+  const pjErr=mmfError(data.pjtxx,'PJTXX','pjtxx');
+  if(pjErr)return err(pjErr);
+  const out={asOf:data.asOf,notes:data.notes,pjtxx:packMmf(data.pjtxx,'PJTXX')};
+  for(const pair of optional){
+    if(!Object.prototype.hasOwnProperty.call(data,pair[0]))continue;
+    const mmfErr=mmfError(data[pair[0]],pair[1],pair[0]);
+    if(mmfErr)return err(mmfErr);
+    out[pair[0]]=packMmf(data[pair[0]],pair[1]);
+  }
   for(const s of YIELD_SERIES){
     const block=data[s];
     const allow=s==='tips'?['enayAsOf','realYieldAsOf','funds']:['enayAsOf','funds'];
