@@ -1,5 +1,5 @@
 {
-  "asOf": "2026-12-30",
+  "asOf": "2026-12-31",
   "notes": "ENAY = BlackRock iBonds ladder tool Estimated Net Acquisition Yield (previous-close basis, net expense ratio), computed from the tool's data feed with the tool's formula. TIPS realYield = yield to worst (real) from the same feed. Treasury/muni/corporate ytm = weighted avg YTM (yield to worst where the feed omits it). Muni ENAY is tax-exempt, not tax-equivalent.",
   "pjtxx": {
     "ticker": "PJTXX",
@@ -11,8 +11,8 @@
   "vhpxx": {
     "ticker": "VHPXX",
     "name": "JPMorgan 100% U.S. Treasury Securities Money Market Fund (VHPXX)",
-    "yield": 3.9,
-    "asOf": "2026-12-30",
+    "yield": 3.93,
+    "asOf": "2026-12-31",
     "yieldBasis": "7-day SEC yield"
   },
   "caixx": {
@@ -23,345 +23,345 @@
     "yieldBasis": "7-day SEC yield"
   },
   "corporate": {
-    "enayAsOf": "2026-12-30",
+    "enayAsOf": "2026-12-31",
     "funds": [
       {
         "ticker": "IBDS",
         "maturity": 2027,
         "name": "iShares iBonds Dec 2027 Term Corporate ETF",
-        "prevClose": 24.06,
-        "ytm": 5.04,
-        "enay": 4.74
+        "prevClose": 24.05,
+        "ytm": 5.02,
+        "enay": 4.81
       },
       {
         "ticker": "IBDT",
         "maturity": 2028,
         "name": "iShares iBonds Dec 2028 Term Corporate ETF",
-        "prevClose": 24.87,
-        "ytm": 5.38,
-        "enay": 5.25
+        "prevClose": 24.84,
+        "ytm": 5.51,
+        "enay": 5.35
       },
       {
         "ticker": "IBDU",
         "maturity": 2029,
         "name": "iShares iBonds Dec 2029 Term Corporate ETF",
-        "prevClose": 22.65,
-        "ytm": 5.54,
-        "enay": 5.26
+        "prevClose": 22.58,
+        "ytm": 5.69,
+        "enay": 5.55
       },
       {
         "ticker": "IBDV",
         "maturity": 2030,
         "name": "iShares iBonds Dec 2030 Term Corporate ETF",
-        "prevClose": 21.16,
-        "ytm": 5.61,
-        "enay": 5.33
+        "prevClose": 21.06,
+        "ytm": 5.75,
+        "enay": 5.63
       },
       {
         "ticker": "IBDW",
         "maturity": 2031,
         "name": "iShares iBonds Dec 2031 Term Corporate ETF",
-        "prevClose": 20.1,
-        "ytm": 5.76,
-        "enay": 5.48
+        "prevClose": 19.98,
+        "ytm": 5.91,
+        "enay": 5.78
       },
       {
         "ticker": "IBDX",
         "maturity": 2032,
         "name": "iShares iBonds Dec 2032 Term Corporate ETF",
-        "prevClose": 24.15,
-        "ytm": 5.75,
-        "enay": 5.47
+        "prevClose": 23.97,
+        "ytm": 5.9,
+        "enay": 5.78
       },
       {
         "ticker": "IBDY",
         "maturity": 2033,
         "name": "iShares iBonds Dec 2033 Term Corporate ETF",
-        "prevClose": 24.62,
-        "ytm": 5.9,
-        "enay": 5.62
+        "prevClose": 24.4,
+        "ytm": 6.04,
+        "enay": 5.93
       },
       {
         "ticker": "IBDZ",
         "maturity": 2034,
         "name": "iShares iBonds Dec 2034 Term Corporate ETF",
-        "prevClose": 24.78,
-        "ytm": 5.95,
-        "enay": 5.68
+        "prevClose": 24.55,
+        "ytm": 6.1,
+        "enay": 5.99
       },
       {
         "ticker": "IBCA",
         "maturity": 2035,
         "name": "iShares iBonds Dec 2035 Term Corporate ETF",
-        "prevClose": 24.25,
-        "ytm": 6.01,
-        "enay": 5.74
+        "prevClose": 24.0,
+        "ytm": 6.15,
+        "enay": 6.04
       },
       {
         "ticker": "IBCB",
         "maturity": 2036,
         "name": "iShares iBonds Dec 2036 Term Corporate ETF",
-        "prevClose": 23.76,
-        "ytm": 6.15,
-        "enay": 5.88
+        "prevClose": 23.51,
+        "ytm": 6.3,
+        "enay": 6.18
       }
     ]
   },
   "tips": {
-    "enayAsOf": "2026-12-30",
-    "realYieldAsOf": "2026-12-30",
+    "enayAsOf": "2026-12-31",
+    "realYieldAsOf": "2026-12-31",
     "funds": [
       {
         "ticker": "IBID",
         "maturity": 2027,
         "name": "iShares iBonds Oct 2027 Term TIPS ETF",
-        "prevClose": 25.61,
-        "ytm": 4.63,
-        "enay": 4.73,
-        "realYield": 3.21
+        "prevClose": 25.64,
+        "ytm": 4.01,
+        "enay": 3.81,
+        "realYield": 2.54
       },
       {
         "ticker": "IBIE",
         "maturity": 2028,
         "name": "iShares iBonds Oct 2028 Term TIPS ETF",
         "prevClose": 25.33,
-        "ytm": 4.81,
-        "enay": 4.68,
-        "realYield": 2.91
+        "ytm": 4.86,
+        "enay": 4.73,
+        "realYield": 2.9
       },
       {
         "ticker": "IBIF",
         "maturity": 2029,
         "name": "iShares iBonds Oct 2029 Term TIPS ETF",
-        "prevClose": 25.12,
-        "ytm": 4.82,
-        "enay": 4.63,
-        "realYield": 2.75
+        "prevClose": 25.13,
+        "ytm": 4.94,
+        "enay": 4.74,
+        "realYield": 2.81
       },
       {
         "ticker": "IBIG",
         "maturity": 2030,
         "name": "iShares iBonds Oct 2030 Term TIPS ETF",
-        "prevClose": 24.86,
-        "ytm": 4.89,
-        "enay": 4.7,
-        "realYield": 2.68
+        "prevClose": 24.85,
+        "ytm": 5.03,
+        "enay": 4.86,
+        "realYield": 2.76
       },
       {
         "ticker": "IBIH",
         "maturity": 2031,
         "name": "iShares iBonds Oct 2031 Term TIPS ETF",
-        "prevClose": 24.74,
-        "ytm": 4.89,
-        "enay": 4.68,
-        "realYield": 2.66
+        "prevClose": 24.7,
+        "ytm": 5.03,
+        "enay": 4.86,
+        "realYield": 2.75
       },
       {
         "ticker": "IBII",
         "maturity": 2032,
         "name": "iShares iBonds Oct 2032 Term TIPS ETF",
-        "prevClose": 24.33,
-        "ytm": 4.88,
-        "enay": 4.67,
-        "realYield": 2.67
+        "prevClose": 24.21,
+        "ytm": 5.02,
+        "enay": 4.91,
+        "realYield": 2.77
       },
       {
         "ticker": "IBIJ",
         "maturity": 2033,
         "name": "iShares iBonds Oct 2033 Term TIPS ETF",
-        "prevClose": 24.22,
-        "ytm": 4.9,
-        "enay": 4.69,
-        "realYield": 2.71
+        "prevClose": 24.07,
+        "ytm": 5.04,
+        "enay": 4.94,
+        "realYield": 2.81
       },
       {
         "ticker": "IBIK",
         "maturity": 2034,
         "name": "iShares iBonds Oct 2034 Term TIPS ETF",
-        "prevClose": 23.96,
-        "ytm": 4.93,
-        "enay": 4.72,
-        "realYield": 2.75
+        "prevClose": 23.81,
+        "ytm": 5.07,
+        "enay": 4.95,
+        "realYield": 2.86
       },
       {
         "ticker": "IBIL",
         "maturity": 2035,
         "name": "iShares iBonds Oct 2035 Term TIPS ETF",
-        "prevClose": 23.7,
-        "ytm": 4.99,
-        "enay": 4.78,
-        "realYield": 2.81
+        "prevClose": 23.51,
+        "ytm": 5.12,
+        "enay": 5.01,
+        "realYield": 2.91
       },
       {
         "ticker": "IBIM",
         "maturity": 2036,
         "name": "iShares iBonds Oct 2036 Term TIPS ETF",
-        "prevClose": 23.56,
-        "ytm": 5.05,
-        "enay": 4.83,
-        "realYield": 2.86
+        "prevClose": 23.37,
+        "ytm": 5.17,
+        "enay": 5.05,
+        "realYield": 2.95
       }
     ]
   },
   "treasury": {
-    "enayAsOf": "2026-12-30",
+    "enayAsOf": "2026-12-31",
     "funds": [
       {
         "ticker": "IBTH",
         "maturity": 2027,
         "name": "iShares iBonds Dec 2027 Term Treasury ETF",
-        "prevClose": 22.27,
-        "ytm": 4.59,
-        "enay": 4.43
+        "prevClose": 22.28,
+        "ytm": 4.61,
+        "enay": 4.36
       },
       {
         "ticker": "IBTI",
         "maturity": 2028,
         "name": "iShares iBonds Dec 2028 Term Treasury ETF",
-        "prevClose": 21.88,
-        "ytm": 4.84,
-        "enay": 4.64
+        "prevClose": 21.86,
+        "ytm": 4.95,
+        "enay": 4.82
       },
       {
         "ticker": "IBTJ",
         "maturity": 2029,
         "name": "iShares iBonds Dec 2029 Term Treasury ETF",
-        "prevClose": 21.27,
-        "ytm": 4.85,
-        "enay": 4.6
+        "prevClose": 21.21,
+        "ytm": 5.0,
+        "enay": 4.87
       },
       {
         "ticker": "IBTK",
         "maturity": 2030,
         "name": "iShares iBonds Dec 2030 Term Treasury ETF",
-        "prevClose": 19.08,
-        "ytm": 4.86,
-        "enay": 4.63
+        "prevClose": 19.0,
+        "ytm": 5.02,
+        "enay": 4.92
       },
       {
         "ticker": "IBTL",
         "maturity": 2031,
         "name": "iShares iBonds Dec 2031 Term Treasury ETF",
-        "prevClose": 19.59,
-        "ytm": 4.88,
-        "enay": 4.65
+        "prevClose": 19.48,
+        "ytm": 5.03,
+        "enay": 4.93
       },
       {
         "ticker": "IBTM",
         "maturity": 2032,
         "name": "iShares iBonds Dec 2032 Term Treasury ETF",
-        "prevClose": 21.94,
-        "ytm": 4.92,
-        "enay": 4.69
+        "prevClose": 21.79,
+        "ytm": 5.07,
+        "enay": 4.98
       },
       {
         "ticker": "IBTO",
         "maturity": 2033,
         "name": "iShares iBonds Dec 2033 Term Treasury ETF",
-        "prevClose": 23.2,
-        "ytm": 4.95,
-        "enay": 4.72
+        "prevClose": 23.02,
+        "ytm": 5.11,
+        "enay": 5.02
       },
       {
         "ticker": "IBTP",
         "maturity": 2034,
         "name": "iShares iBonds Dec 2034 Term Treasury ETF",
-        "prevClose": 24.36,
-        "ytm": 4.99,
-        "enay": 4.76
+        "prevClose": 24.14,
+        "ytm": 5.14,
+        "enay": 5.06
       },
       {
         "ticker": "IBTQ",
         "maturity": 2035,
         "name": "iShares iBonds Dec 2035 Term Treasury ETF",
-        "prevClose": 23.97,
-        "ytm": 5.02,
-        "enay": 4.8
+        "prevClose": 23.72,
+        "ytm": 5.18,
+        "enay": 5.11
       },
       {
         "ticker": "IBTR",
         "maturity": 2036,
         "name": "iShares iBonds Dec 2036 Term Treasury ETF",
-        "prevClose": 23.8,
-        "ytm": 5.05,
-        "enay": 4.81
+        "prevClose": 23.52,
+        "ytm": 5.2,
+        "enay": 5.12
       }
     ]
   },
   "muni": {
-    "enayAsOf": "2026-12-30",
+    "enayAsOf": "2026-12-31",
     "funds": [
       {
         "ticker": "IBMP",
         "maturity": 2027,
         "name": "iShares iBonds Dec 2027 Term Muni Bond ETF",
-        "prevClose": 25.27,
-        "ytm": 3.45,
-        "enay": 3.07
+        "prevClose": 25.29,
+        "ytm": 3.23,
+        "enay": 2.7
       },
       {
         "ticker": "IBMQ",
         "maturity": 2028,
         "name": "iShares iBonds Dec 2028 Term Muni Bond ETF",
-        "prevClose": 25.31,
-        "ytm": 3.43,
-        "enay": 3.01
+        "prevClose": 25.33,
+        "ytm": 3.42,
+        "enay": 2.95
       },
       {
         "ticker": "IBMR",
         "maturity": 2029,
         "name": "iShares iBonds Dec 2029 Term Muni Bond ETF",
-        "prevClose": 25.0,
-        "ytm": 3.44,
-        "enay": 3.1
+        "prevClose": 25.02,
+        "ytm": 3.42,
+        "enay": 3.05
       },
       {
         "ticker": "IBMS",
         "maturity": 2030,
         "name": "iShares iBonds Dec 2030 Term Muni Bond ETF",
-        "prevClose": 25.43,
+        "prevClose": 25.4,
         "ytm": 3.44,
-        "enay": 3.14
+        "enay": 3.18
       },
       {
         "ticker": "IBMT",
         "maturity": 2031,
         "name": "iShares iBonds Dec 2031 Term Muni Bond ETF",
-        "prevClose": 25.24,
+        "prevClose": 25.19,
         "ytm": 3.6,
-        "enay": 3.32
+        "enay": 3.37
       },
       {
         "ticker": "IBMU",
         "maturity": 2032,
         "name": "iShares iBonds Dec 2032 Term Muni Bond ETF",
-        "prevClose": 24.85,
-        "ytm": 3.63,
-        "enay": 3.34
+        "prevClose": 24.79,
+        "ytm": 3.65,
+        "enay": 3.4
       },
       {
         "ticker": "IBMV",
         "maturity": 2033,
         "name": "iShares iBonds Dec 2033 Term Muni Bond ETF",
-        "prevClose": 24.73,
-        "ytm": 3.69,
-        "enay": 3.4
+        "prevClose": 24.66,
+        "ytm": 3.7,
+        "enay": 3.48
       },
       {
         "ticker": "IBMW",
         "maturity": 2034,
         "name": "iShares iBonds Dec 2034 Term Muni Bond ETF",
-        "prevClose": 24.54,
-        "ytm": 3.87,
-        "enay": 3.61
+        "prevClose": 24.46,
+        "ytm": 3.86,
+        "enay": 3.65
       },
       {
         "ticker": "IBMX",
         "maturity": 2035,
         "name": "iShares iBonds Dec 2035 Term Muni Bond ETF",
-        "prevClose": 24.37,
-        "ytm": 3.85,
-        "enay": 3.58
+        "prevClose": 24.27,
+        "ytm": 3.87,
+        "enay": 3.66
       }
     ]
   }
